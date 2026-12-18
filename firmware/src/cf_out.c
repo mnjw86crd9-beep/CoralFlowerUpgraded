@@ -271,6 +271,8 @@ enum {
     CFE_DRUM,         /* the drum machine (cf_drum.c): a 0 stop, 1 play rhythm b (or next at the bar line), 2 the one
                        * playing's kit and SWING, 3 REC in the SEQUENCER: pattern b, track v, after the rhythm's bar,
                        * 4 a take under the rhythm: pattern b (its DRUMS the rhythm) takes over now. v: kit | SWING << 8 */
+    CFE_CC,           /* the MIDI CC page (ENV): a controller 0..127, b its value 0..127; goes out as a control change on
+                       * the chord's channel (GLO > Channels), when MIDI out is on */
 };
 typedef struct { uint8_t op, a, b, rsv; int16_t v; } cf_ev_in_t;   /* (CFE_KEY: a key, b its age in ms, v down) */
 #define CF_EVQ 128u                              /* a power of two */
@@ -719,6 +721,7 @@ static void cf_apply(const cf_ev_in_t *e)
         cfp_key(CF_KEY_EXT + e->a, e->v);
         break;
     case CFE_CONFIG: cfp_config(); break;
+    case CFE_CC: cfp_midi_now(0xB0u, cfp_cfg.ch_chord, e->a, e->b); break;
     case CFE_PANIC:
         sqp_stop();
         dmp_stop();

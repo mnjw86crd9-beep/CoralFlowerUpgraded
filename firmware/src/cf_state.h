@@ -19,9 +19,17 @@ enum {
     SCR_DRUM,      /* SEQ again, the METRONOME's carousel on it: the rhythm machine (0.6, cf_dmui.c) */
     SCR_N
 };
+/* The MIDI CC page (it replaces ENV's envelope page): the four knobs send four control changes, SELECT picks the
+ * bank. Bank 0 is CC 16..19, bank 1 CC 20..23, and so on up to CC 127. The values are kept while the power is on. */
+#define CCP_BASE 16u                             /* the first controller */
+#define CCP_NBANK 28u                            /* (127 - 16 + 1) / 4 */
+static uint8_t ccp_bank;                         /* the bank shown */
+static uint8_t ccp_val[CCP_NBANK * 4u];          /* each controller's last value sent, 0..127 */
+static uint32_t ccp_num(uint32_t k) { return CCP_BASE + (uint32_t)ccp_bank * 4u + k; }
+
 /* GLOBAL's pages in their order (0.7.2-rc51, the owner: OTG & BLE before Channels) */
 enum { GLO_DISPLAY, GLO_MIDI, GLO_OTG, GLO_CHANNELS, GLO_PLAY, GLO_RESET, GLO_NPAGE };
-static const char *const SCR_NAME[SCR_N] = {"HOME", "CHORD", "ENVELOPE", "BASS", "SOUND", "GLOBAL", "EFFECTS",
+static const char *const SCR_NAME[SCR_N] = {"HOME", "CHORD", "MIDI CC", "BASS", "SOUND", "GLOBAL", "EFFECTS",
                                              "ARPEGGIO", "METRONOME", "SAVE", "SEQUENCER",
                                              "PATTERN", "RHYTHM MACHINE"};
 

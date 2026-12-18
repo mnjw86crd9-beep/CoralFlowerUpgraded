@@ -275,12 +275,12 @@ static void ui_knob_info(int k, cf_knob_t *o)
         }
         break;
     }
-    case SCR_ENV: {
-        static const char *const N[4] = {"ATTACK", "DECAY", "SUSTAIN", "RELEASE"};
-        int v = cf_env_get(env_part(), k);
-        kfmt(o->name, 12, N[k]);
-        cf_env_fmt(o->val, k, cf_env_val(env_part(), k));
-        o->bar = (int16_t)(v * 255 / 99);
+    case SCR_ENV: {                              /* MIDI CC: the controller's number, its value */
+        int v = ccp_val[(uint32_t)ccp_bank * 4u + (uint32_t)k];
+        kfmt(o->name, 12, "CC");
+        kint(o->name + 2, (int)ccp_num((uint32_t)k), 0);
+        kint(o->val, v, 0);
+        o->bar = (int16_t)(v * 255 / 127);
         break;
     }
     case SCR_EDIT:
@@ -521,22 +521,15 @@ static void ui_knob_turn(int k, int d)
         cf_send_config();
         break;
     }
-    case SCR_ENV:
-        if (cu.env_tgt == 3u) {                  /* the LAYER's own */
-            cf_env_step(CF_PART_LAYER, k, d);
-            cf_edited(2u);
-            break;
+    case SCR_ENV: {                              /* MIDI CC: the knob moves its controller and sends it */
+        uint32_t i = (uint32_t)ccp_bank * 4u + (uint32_t)k;
+        int v = clampi((int)ccp_val[i] + d, 0, 127);
+        if (v != (int)ccp_val[i]) {
+            ccp_val[i] = (uint8_t)v;
+            cf_post(CFE_CC, ccp_num((uint32_t)k), (uint32_t)v, 0);
         }
-        if (cu.env_tgt != 2u)
-            cf_env_step(CF_PART_CHORD, k, d);
-        if (cu.env_tgt == 2u)
-            cf_env_step(CF_PART_BASS, k, d);
-        else if (cu.env_tgt == 0u)                   /* linked: the bass takes the chord's value */
-            cf_env_set_val(CF_PART_BASS, k, cf_env_val(CF_PART_CHORD, k));
-        cf_edited(cu.env_tgt == 2u ? 1u : 0u);
-        if (!cu.env_tgt)
-            cf_edited(1u);
         break;
+    }
     case SCR_EDIT:
         cfe_turn(cu.edit_part, cu.edit_sec, cu.page[SCR_EDIT], (uint32_t)k, d);
         cf_edited(cu.edit_part);
@@ -780,15 +773,9 @@ static void ui_select(int d)                     /* SELECT: the bass sound, or a
         sq_carry_turn(d);
         return;
     }
-    if (cu.scr == SCR_ENV) {                     /* chord + bass (linked: the bass follows), chord, bass, the LAYER */
-        cu.env_tgt = (uint8_t)wrapi(cu.env_tgt + d, 4);
+    if (cu.scr == SCR_ENV) {                     /* MIDI CC: the bank of four controllers */
+        ccp_bank = (uint8_t)wrapi((int)ccp_bank + d, (int)CCP_NBANK);
         cv_turned(d);
-        if (cu.env_tgt < 3u) {                   /* (the LAYER's page leaves the chord and bass linked or not) */
-            cs.env_link = (uint8_t)(cu.env_tgt == 0u);
-            if (cs.env_link)
-                cf_env_follow(), cf_edited(1u);
-        }
-        cf_send_config();                        /* (the keys play the LAYER on its page) */
         return;
     }
     if (cu.scr == SCR_EDIT) {

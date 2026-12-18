@@ -259,29 +259,26 @@ static void draw_sel(void)
     }
 }
 
-/* ENV: the envelope's shape, drawn over the plant */
+/* ENV, now the MIDI CC page: the bank's four controllers, drawn over the plant (the knobs below show each value) */
 static void draw_env(void)
 {
-    static const char *const TGT[4] = {"Chord + bass", "Chord", "Bass", "Layer"};
-    int a = cf_env_get(env_part(), 0), d = cf_env_get(env_part(), 1), sl = cf_env_get(env_part(), 2);
-    int r = cf_env_get(env_part(), 3), x0 = 16, yb = Y_VIEW + H_VIEW - 14, yt = Y_VIEW + 50;
-    int xa = x0 + 8 + a * 44 / 99, xd = xa + 8 + d * 44 / 99, xs = xd + 40, xr = xs + 8 + r * 50 / 99;
-    int ys = yb - (yb - yt) * sl / 99;
+    char t[16];
     flora_render(&flo, &fl_cv);
     draw_plant(Y_VIEW);
     fb_veil(0, Y_VIEW, FB_W, H_VIEW, FL_BG);   /* (the plant faint: the picture leads) */
-    draw_head(TGT[cu.env_tgt % 4u]);
-    draw_pager((int)(cu.env_tgt % 4u), 4, 1, 0);
-    fb_hline(x0, yb, 210, FL_BG3);
-    fb_line(x0, yb, xa, yt, C_ACC(1));
-    fb_line(xa, yt, xd, ys, C_ACC(1));
-    fb_line(xd, ys, xs, ys, C_ACC(1));
-    fb_line(xs, ys, xr, yb, C_ACC(1));
-    fb_rect(xa - 1, yt - 1, 3, 3, C_ACC(0));
-    fb_rect(xd - 1, ys - 1, 3, 3, C_ACC(0));
-    fb_rect(xs - 1, ys - 1, 3, 3, C_ACC(0));
+    draw_head("MIDI CC");
+    draw_pager((int)ccp_bank, (int)CCP_NBANK, 1, 0);
+    kfmt(t, 16, "CC ");
+    kint(t + 3, (int)ccp_num(0), 0);
     {
-        static const char *const H[2] = {"SELECT", "sound"};   /* (chord + bass, chord, bass, the LAYER) */
+        uint32_t n = str_len(t);
+        t[n] = '-';
+        t[n + 1] = 0;
+    }
+    kint(t + str_len(t), (int)ccp_num(3), 0);
+    fb_text_c(&CF_FONT_UI, 120, Y_VIEW + 90, t, FL_INK, 2);
+    {
+        static const char *const H[2] = {"SELECT", "bank"};
         draw_hints(H, 1);
     }
 }

@@ -22,6 +22,7 @@ enum {
 /* The MIDI CC page (it replaces ENV's envelope page): the four knobs send four control changes, SELECT picks the
  * bank. Bank 0 is CC 16..19, bank 1 CC 20..23, and so on up to CC 127. The values are kept while the power is on. */
 #define CCP_BASE 16u                             /* the first controller */
+#define CCP_STEP 2                               /* the value's change for each detent of a knob */
 #define CCP_NBANK 28u                            /* (127 - 16 + 1) / 4 */
 static uint8_t ccp_bank;                         /* the bank shown */
 static uint8_t ccp_val[CCP_NBANK * 4u];          /* each controller's last value sent, 0..127 */

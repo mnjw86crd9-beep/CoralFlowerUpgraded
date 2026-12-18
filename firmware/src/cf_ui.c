@@ -523,7 +523,7 @@ static void ui_knob_turn(int k, int d)
     }
     case SCR_ENV: {                              /* MIDI CC: the knob moves its controller and sends it */
         uint32_t i = (uint32_t)ccp_bank * 4u + (uint32_t)k;
-        int v = clampi((int)ccp_val[i] + d, 0, 127);
+        int v = clampi((int)ccp_val[i] + d * CCP_STEP, 0, 127);   /* (a detent moves it by CCP_STEP) */
         if (v != (int)ccp_val[i]) {
             ccp_val[i] = (uint8_t)v;
             cf_post(CFE_CC, ccp_num((uint32_t)k), (uint32_t)v, 0);

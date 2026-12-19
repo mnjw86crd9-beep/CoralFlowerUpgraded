@@ -259,24 +259,50 @@ static void draw_sel(void)
     }
 }
 
-/* ENV, now the MIDI CC page: the bank's four controllers, drawn over the plant (the knobs below show each value) */
+/* ENV, now the MIDI CC page: 16 controllers in a 4 x 4 grid of boxes, in two packs of two rows. A frame holds the four
+ * controllers the knobs drive (the bank, SELECT moves it a row down, and to the next 16 after the last row); it glides
+ * to its row. The knobs below show each value. */
+#define CCG_X0 11                                /* the grid: four boxes 50 wide, 6 apart */
+#define CCG_W 50
+#define CCG_GAP 6
+#define CCG_Y0 (Y_VIEW + 50)
+#define CCG_H 18
+static int ccg_row_y(int r) { return CCG_Y0 + r * (CCG_H + 3) + (r >= 2 ? 4 : 0); }   /* (a wider gap between the packs) */
+static int ccg_fy_q8 = -1;                       /* the frame's top edge now, in 1/256 px (-1: not set yet) */
+
 static void draw_env(void)
 {
-    char t[16];
+    uint32_t page = (uint32_t)ccp_bank / 4u, row = (uint32_t)ccp_bank % 4u;
+    int r, c, target = ccg_row_y((int)row) * 256, diff, dt, fy;
+    char t[8];
     flora_render(&flo, &fl_cv);
     draw_plant(Y_VIEW);
     fb_veil(0, Y_VIEW, FB_W, H_VIEW, FL_BG);   /* (the plant faint: the picture leads) */
     draw_head("MIDI CC");
-    draw_pager((int)ccp_bank, (int)CCP_NBANK, 1, 0);
-    kfmt(t, 16, "CC ");
-    kint(t + 3, (int)ccp_num(0), 0);
-    {
-        uint32_t n = str_len(t);
-        t[n] = '-';
-        t[n + 1] = 0;
-    }
-    kint(t + str_len(t), (int)ccp_num(3), 0);
-    fb_text_c(&CF_FONT_UI, 120, Y_VIEW + 90, t, FL_INK, 2);
+    draw_pager((int)page, (int)(CCP_NBANK / 4u), 1, 0);
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++) {
+            int x = CCG_X0 + c * (CCG_W + CCG_GAP), y = ccg_row_y(r);
+            uint32_t n = CCP_BASE + page * 16u + (uint32_t)(r * 4 + c);
+            int on = (uint32_t)r == row;
+            fb_rbox(x, y, CCG_W, CCG_H, 2, on ? FL_BG3 : FL_BG2);
+            kint(t, (int)n, 0);
+            fb_text_c(&CF_FONT_UI, x + CCG_W / 2, y + 4, t, on ? FL_INK : FL_INK3, 1);
+        }
+    /* the frame glides to its row (it covers a part of the distance each frame, whatever the frame's length) */
+    dt = (int)cu.frame_dt;
+    if (dt > 100)
+        dt = 100;
+    if (ccg_fy_q8 < 0)
+        ccg_fy_q8 = target;
+    diff = target - ccg_fy_q8;
+    if (diff > -128 && diff < 128)
+        ccg_fy_q8 = target;
+    else
+        ccg_fy_q8 += diff * dt / (dt + 60);
+    fy = ccg_fy_q8 / 256;
+    fb_rframe(CCG_X0 - 4, fy - 4, 4 * CCG_W + 3 * CCG_GAP + 8, CCG_H + 8, C_ACC(0));
+    fb_rframe(CCG_X0 - 3, fy - 3, 4 * CCG_W + 3 * CCG_GAP + 6, CCG_H + 6, C_ACC(1));
     {
         static const char *const H[2] = {"SELECT", "bank"};
         draw_hints(H, 1);

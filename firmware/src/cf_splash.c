@@ -9,9 +9,8 @@ static void cf_splash_frame(uint32_t t)
 {
     static const char *const NAME = "CoralFlower";
     int i, n = (int)str_len(NAME), shown, x;
-    flora_render(&flo, &fl_cv);
     fb_fill(FL_BG);
-    fb_blit2x(0, 20, fl_px, FLW, FLH);
+    draw_scope(20);
     /* the name: letter by letter from 500 ms, each one brightening through the ramp (shown: how many letters are in) */
     shown = t < 500u ? 0 : 1 + (int)((t - 500u) / 50u);
     x = 120 - fb_text_w(&CF_FONT_UI, NAME, 2) / 2;

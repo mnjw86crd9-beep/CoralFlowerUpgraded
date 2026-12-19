@@ -262,9 +262,57 @@ static void draw_knobs(void)
 }
 
 /* ------------------------------------------------------------------ view --- */
+/* The oscilloscope, in place of the flower: the output's last samples (audio.c scope_buf: the left channel at half the
+ * sample rate, 512 of them, some 23 ms) as a trace on black, 240 wide, one sample for each column. The trace is held
+ * still by starting it at a rising zero crossing; it is drawn in bands of colour that slowly slide along it, with the
+ * two traces before it fading behind. Silence is a flat line, its colours still moving. */
+#define SCP_W 240
+#define SCP_HIST 3u
+static int8_t scp_hist[SCP_HIST][SCP_W];         /* each past trace's rows from the middle */
+static uint32_t scp_head;
+static void draw_scope(int y0)
+{
+    static const uint8_t BAND[6] = {FL_R_SEA, FL_R_JADE, FL_R_LIME, FL_R_FIRE, FL_R_ROSE, FL_R_ORCHID};
+    int16_t s[512];
+    int8_t *cur = scp_hist[scp_head % SCP_HIST];
+    int mid = y0 + H_VIEW / 2, half = H_VIEW / 2 - 4, i, h, start = 0, ref = 6000;
+    uint32_t w = scope_w, shift = cu.now / 40u;
+    for (i = 0; i < 512; i++)                    /* (oldest first; the render may write while this reads: a few odd samples) */
+        s[i] = scope_buf[(w + (uint32_t)i) & (SCOPE_N - 1u)];
+    for (i = 1; i < 512 - SCP_W; i++)            /* the first rising zero crossing */
+        if (s[i - 1] < 0 && s[i] >= 0) {
+            start = i;
+            break;
+        }
+    for (i = 0; i < SCP_W; i++) {
+        int a = s[start + i] < 0 ? -(int)s[start + i] : (int)s[start + i];
+        if (a > ref)
+            ref = a;
+    }
+    for (i = 0; i < SCP_W; i++) {                /* (the gain follows the window's peak, but a quiet sound stays small) */
+        int v = (int)s[start + i] * half / ref;
+        cur[i] = (int8_t)(v < -half ? -half : v > half ? half : v);
+    }
+    fb_rect(0, y0, FB_W, H_VIEW, FL_BG);         /* (black) */
+    fb_hline(0, mid, FB_W, FL_BG3);              /* the graticule: the middle line, a dot where the divisions cross */
+    for (i = 0; i < SCP_W; i += 30)
+        for (h = -2; h <= 2; h++)
+            fb_rect(i, mid + h * (half / 2), 1, 1, FL_BG3);
+    for (h = (int)SCP_HIST - 1; h >= 0; h--) {   /* the oldest trace first, the newest on top */
+        const int8_t *t = scp_hist[(scp_head + SCP_HIST - (uint32_t)h) % SCP_HIST];
+        int step = h == 0 ? 0 : h == 1 ? 2 : 3;
+        for (i = 1; i < SCP_W; i++) {
+            uint8_t c = FL_C(BAND[((uint32_t)i * 6u / SCP_W + shift / 6u) % 6u], step);
+            fb_line(i - 1, mid - t[i - 1], i, mid - t[i], c);
+            if (h == 0)
+                fb_line(i - 1, mid - t[i - 1] + 1, i, mid - t[i] + 1, c);   /* (the newest is two pixels thick) */
+        }
+    }
+    scp_head++;
+}
 static void draw_plant(int y0)
 {
-    fb_blit2x(0, y0, fl_px, FLW, FLH);
+    draw_scope(y0);
 }
 
 /* the chord's name, big, over the plant (sharp and flat as signs) */

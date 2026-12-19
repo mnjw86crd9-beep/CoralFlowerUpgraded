@@ -262,8 +262,8 @@ static void draw_knobs(void)
 }
 
 /* ------------------------------------------------------------------ view --- */
-/* The oscilloscope, in place of the flower: the output's last samples (audio.c scope_buf: the left channel at half the
- * sample rate, 512 of them, some 23 ms) as a trace on black, 240 wide, one sample for each column. The trace is held
+/* The oscilloscope, in place of the flower: the sound's last samples (cf_fxq.c scope_pre: the mix before
+ * MASTER, so it shows with the volume at 0; the left channel at half the sample rate, 512 of them, some 23 ms) as a trace on black, 240 wide, one sample for each column. The trace is held
  * still by starting it at a rising zero crossing; it is drawn in bands of colour that slowly slide along it, with the
  * two traces before it fading behind. Silence is a flat line, its colours still moving. */
 #define SCP_W 240
@@ -276,9 +276,9 @@ static void draw_scope(int y0)
     int16_t s[512];
     int8_t *cur = scp_hist[scp_head % SCP_HIST];
     int mid = y0 + H_VIEW / 2, half = H_VIEW / 2 - 4, i, h, start = 0, ref = 6000;
-    uint32_t w = scope_w, shift = cu.now / 40u;
+    uint32_t w = scope_pre_w, shift = cu.now / 40u;
     for (i = 0; i < 512; i++)                    /* (oldest first; the render may write while this reads: a few odd samples) */
-        s[i] = scope_buf[(w + (uint32_t)i) & (SCOPE_N - 1u)];
+        s[i] = scope_pre[(w + (uint32_t)i) & (SCOPE_PRE_N - 1u)];
     for (i = 1; i < 512 - SCP_W; i++)            /* the first rising zero crossing */
         if (s[i - 1] < 0 && s[i] >= 0) {
             start = i;

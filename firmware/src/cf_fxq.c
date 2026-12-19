@@ -8,6 +8,12 @@
  * 0.7.2-rc42: core 0 finishes the waiting block (MASTER, the click, the tail: DAC words, the USB recording) while it
  * waits for core 1 (fx.c mix_parts_split, fxq_early), as soon as core 1's chain is done: that work no longer follows
  * the join. Same work, same order of MASTER's own state, so the samples stay bit for bit */
+/* What the oscilloscope shows (cf_draw.c draw_scope): the mix after the effects and before MASTER, so the trace is the same
+ * with the volume knob at 0 (audio.c scope_buf is the DAC's, after MASTER: its silence test is the output's). The left
+ * channel at half the sample rate, 512 samples, written at the same place in each block as the final mix. */
+#define SCOPE_PRE_N 512u
+static int16_t scope_pre[SCOPE_PRE_N];
+static uint32_t scope_pre_w;
 #ifdef CF_FX_PIPE
 #ifdef FM1_HAVE_CPU1
 #define FXQ_SYNC() fm1_c1_barrier()                     /* (hal/fm1_cpu1.h: the chain's samples before its flag, the
@@ -40,6 +46,14 @@ static void fxq_c1(void)
 }
 static void fxq_finish(void)                            /* the waiting block, its chain run: MASTER, click, tail */
 {
+    {
+        uint32_t i, w = scope_pre_w;
+        for (i = 1; i < fxq_n; i += 2u) {               /* (the oscilloscope: before MASTER) */
+            int32_t v = fxq_l[i];
+            scope_pre[w++ & (SCOPE_PRE_N - 1u)] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
+        }
+        scope_pre_w = w;
+    }
     out_master(fxq_fin, fxq_l, fxq_r, (const int32_t *)0, fxq_n);
     cf_click_mix(fxq_fin, fxq_n);
     audio_tail(fxq_out, fxq_fin, fxq_n);

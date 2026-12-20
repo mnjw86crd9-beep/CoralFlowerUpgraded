@@ -830,9 +830,24 @@ static void ui_presets(int d)                    /* PRESETS: the chord sound (a 
     ui_snd_heard(CF_PART_CHORD);
     cf_pop(POP_SOUND_CHORD, 1200);
 }
+/* ENV, the MIDI CC page: ALGORITHM does not change the chord algorithm there but sends a "previous" or a "next" (a button
+ * press for each detent: 127, then 0) as two controllers, for the DAW to map (Ableton Live: Cmd+M; its Scene Up and Scene
+ * Down, or a Max for Live device / a script that moves the selected track). CC 3 and 9 are undefined controllers below
+ * the CC page's 16..127. */
+#define CF_NAV_CC_PREV 3u
+#define CF_NAV_CC_NEXT 9u
 static void ui_algo(int d)                       /* ALGORITHM: the chord algorithm (FX: moves the effect) */
 {
     CFU_ENCODER(1u, d);
+    if (cu.scr == SCR_ENV) {
+        uint32_t cc = d > 0 ? CF_NAV_CC_NEXT : CF_NAV_CC_PREV, n = (uint32_t)(d > 0 ? d : -d), i;
+        for (i = 0; i < n && i < 4u; i++) {      /* (a fast turn: a few at most, the queue is short) */
+            cf_post(CFE_CC, cc, 127u, 0);
+            cf_post(CFE_CC, cc, 0u, 0);
+        }
+        cf_message(d > 0 ? "Next  CC9" : "Previous  CC3");
+        return;
+    }
     if (cu.scr == SCR_FX) {
         cfx_move(d);
         return;

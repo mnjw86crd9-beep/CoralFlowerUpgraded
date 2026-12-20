@@ -262,50 +262,57 @@ static void draw_knobs(void)
 }
 
 /* ------------------------------------------------------------------ view --- */
-/* The oscilloscope, in place of the flower: the sound's last samples (cf_fxq.c scope_pre: the mix before
- * MASTER, so it shows with the volume at 0; the left channel at half the sample rate, 512 of them, some 23 ms) as a trace on black, 240 wide, one sample for each column. The trace is held
- * still by starting it at a rising zero crossing; it is drawn in bands of colour that slowly slide along it, with the
- * two traces before it fading behind. Silence is a flat line, its colours still moving. */
+/* The oscilloscope, in place of the flower: the sound's last samples (cf_fxq.c scope_pre: the mix before MASTER, so it
+ * shows with the volume at 0; the left channel at half the sample rate, 512 of them, some 23 ms) as a trace on black,
+ * 240 wide, one sample for each column. The trace is held still by starting it at a rising zero crossing; it is drawn
+ * in bands of colour that slowly slide along it, with the two traces before it (kept at half the width, 240 B of RAM
+ * in all) fading behind. Silence is a flat line, its colours still moving. */
 #define SCP_W 240
-#define SCP_HIST 3u
-static int8_t scp_hist[SCP_HIST][SCP_W];         /* each past trace's rows from the middle */
-static uint32_t scp_head;
+static int8_t scp_hist[2][SCP_W / 2];            /* the two past traces' rows from the middle, every second column */
+static uint32_t scp_head;                        /* (the slot of the older one: it is overwritten this frame) */
+#define SCP_AT(k) ((int)scope_pre[(w + (uint32_t)(k)) & (SCOPE_PRE_N - 1u)])
 static void draw_scope(int y0)
 {
     static const uint8_t BAND[6] = {FL_R_SEA, FL_R_JADE, FL_R_LIME, FL_R_FIRE, FL_R_ROSE, FL_R_ORCHID};
-    int16_t s[512];
-    int8_t *cur = scp_hist[scp_head % SCP_HIST];
-    int mid = y0 + H_VIEW / 2, half = H_VIEW / 2 - 4, i, h, start = 0, ref = 6000;
-    uint32_t w = scope_pre_w, shift = cu.now / 40u;
-    for (i = 0; i < 512; i++)                    /* (oldest first; the render may write while this reads: a few odd samples) */
-        s[i] = scope_pre[(w + (uint32_t)i) & (SCOPE_PRE_N - 1u)];
-    for (i = 1; i < 512 - SCP_W; i++)            /* the first rising zero crossing */
-        if (s[i - 1] < 0 && s[i] >= 0) {
+    int mid = y0 + H_VIEW / 2, half = H_VIEW / 2 - 4, i, h, start = 0, ref = 47;   /* (47: a sound below -15 dBFS stays small) */
+    uint32_t w = scope_pre_w - SCOPE_PRE_N, shift = cu.now / 40u;   /* (w: the oldest sample) */
+    for (i = 1; i < (int)SCOPE_PRE_N - SCP_W; i++)   /* the first rising zero crossing */
+        if (SCP_AT(i - 1) < 0 && SCP_AT(i) >= 0) {
             start = i;
             break;
         }
     for (i = 0; i < SCP_W; i++) {
-        int a = s[start + i] < 0 ? -(int)s[start + i] : (int)s[start + i];
+        int a = SCP_AT(start + i);
+        if (a < 0)
+            a = -a;
         if (a > ref)
             ref = a;
-    }
-    for (i = 0; i < SCP_W; i++) {                /* (the gain follows the window's peak, but a quiet sound stays small) */
-        int v = (int)s[start + i] * half / ref;
-        cur[i] = (int8_t)(v < -half ? -half : v > half ? half : v);
     }
     fb_rect(0, y0, FB_W, H_VIEW, FL_BG);         /* (black) */
     fb_hline(0, mid, FB_W, FL_BG3);              /* the graticule: the middle line, a dot where the divisions cross */
     for (i = 0; i < SCP_W; i += 30)
         for (h = -2; h <= 2; h++)
             fb_rect(i, mid + h * (half / 2), 1, 1, FL_BG3);
-    for (h = (int)SCP_HIST - 1; h >= 0; h--) {   /* the oldest trace first, the newest on top */
-        const int8_t *t = scp_hist[(scp_head + SCP_HIST - (uint32_t)h) % SCP_HIST];
-        int step = h == 0 ? 0 : h == 1 ? 2 : 3;
-        for (i = 1; i < SCP_W; i++) {
-            uint8_t c = FL_C(BAND[((uint32_t)i * 6u / SCP_W + shift / 6u) % 6u], step);
-            fb_line(i - 1, mid - t[i - 1], i, mid - t[i], c);
-            if (h == 0)
-                fb_line(i - 1, mid - t[i - 1] + 1, i, mid - t[i] + 1, c);   /* (the newest is two pixels thick) */
+    for (h = 2; h >= 1; h--) {                   /* the older traces, the oldest first */
+        const int8_t *t = scp_hist[(scp_head + (h == 2 ? 0u : 1u)) % 2u];
+        int step = h == 1 ? 2 : 3;
+        for (i = 1; i < SCP_W / 2; i++) {
+            uint8_t c = FL_C(BAND[((uint32_t)(2 * i) * 6u / SCP_W + shift / 6u) % 6u], step);
+            fb_line(2 * i - 2, mid - t[i - 1], 2 * i, mid - t[i], c);
+        }
+    }
+    {
+        int py = 0;                              /* the newest: the gain follows the window's peak */
+        for (i = 0; i < SCP_W; i++) {
+            int y = SCP_AT(start + i) * half / ref;
+            uint8_t c = FL_C(BAND[((uint32_t)i * 6u / SCP_W + shift / 6u) % 6u], 0);
+            if (i > 0) {
+                fb_line(i - 1, mid - py, i, mid - y, c);
+                fb_line(i - 1, mid - py + 1, i, mid - y + 1, c);   /* (two pixels thick) */
+            }
+            if (!(i & 1))
+                scp_hist[scp_head % 2u][i / 2] = (int8_t)y;        /* (it will be the next frame's younger one) */
+            py = y;
         }
     }
     scp_head++;

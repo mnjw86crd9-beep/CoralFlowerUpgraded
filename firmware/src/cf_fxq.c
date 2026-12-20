@@ -10,9 +10,9 @@
  * the join. Same work, same order of MASTER's own state, so the samples stay bit for bit */
 /* What the oscilloscope shows (cf_draw.c draw_scope): the mix after the effects and before MASTER, so the trace is the same
  * with the volume knob at 0 (audio.c scope_buf is the DAC's, after MASTER: its silence test is the output's). The left
- * channel at half the sample rate, 512 samples, written at the same place in each block as the final mix. */
+ * channel at half the sample rate, 512 samples (some 23 ms), each one byte: the sample >> 7, a trace needs no more. */
 #define SCOPE_PRE_N 512u
-static int16_t scope_pre[SCOPE_PRE_N];
+static int8_t scope_pre[SCOPE_PRE_N];
 static uint32_t scope_pre_w;
 #ifdef CF_FX_PIPE
 #ifdef FM1_HAVE_CPU1
@@ -49,8 +49,8 @@ static void fxq_finish(void)                            /* the waiting block, it
     {
         uint32_t i, w = scope_pre_w;
         for (i = 1; i < fxq_n; i += 2u) {               /* (the oscilloscope: before MASTER) */
-            int32_t v = fxq_l[i];
-            scope_pre[w++ & (SCOPE_PRE_N - 1u)] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
+            int32_t v = fxq_l[i] >> 7;
+            scope_pre[w++ & (SCOPE_PRE_N - 1u)] = (int8_t)(v < -127 ? -127 : v > 127 ? 127 : v);
         }
         scope_pre_w = w;
     }

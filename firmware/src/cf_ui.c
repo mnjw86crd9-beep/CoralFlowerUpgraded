@@ -1468,6 +1468,48 @@ static void cf_xq_drain(void)
     }
 }
 
+/* Two keys of the keybed that are not notes (as HOLD's key is not, whatever the octave): the rightmost white key and the
+ * one before it each send a control change on the chord's MIDI channel, a toggle: a press flips it, 127 when it turns
+ * on and 0 when it turns off, so a mapping in Ableton Live (Cmd+M, then the key) works as a switch (Play, Record, ...).
+ * Not on the SEQUENCER's step editor for the drums, where the white keys are the steps. */
+#define CF_FN_N 2u
+static const uint8_t CF_FN_KEY[CF_FN_N] = {24, 26};   /* F5 and G5: the second white key from the right, the first */
+static const uint8_t CF_FN_CC[CF_FN_N] = {14, 15};    /* (CC 14 and 15 are undefined controllers, below the CC page's 16..127) */
+static uint8_t cf_fn_on[CF_FN_N];                     /* each one's state: the value its last press sent */
+static uint32_t cf_fn_prev;                           /* the function keys down at the last read, as key bits */
+static uint32_t cf_fn_mask(void)
+{
+    uint32_t m = 0, i;
+    if (cu.scr == SCR_SQED && squ.trk == SQ_DRUMS)
+        return 0;
+    for (i = 0; i < CF_FN_N; i++)
+        m |= 1u << CF_FN_KEY[i];
+    return m;
+}
+static int cf_fn_index(int key)                       /* the function key's number, or -1 (the keys' print, the lights) */
+{
+    uint32_t i;
+    if (!(cf_fn_mask() >> (uint32_t)key & 1u))
+        return -1;
+    for (i = 0; i < CF_FN_N; i++)
+        if ((int)CF_FN_KEY[i] == key)
+            return (int)i;
+    return -1;
+}
+static void cf_fn_poll(uint32_t *now, uint32_t *tap)  /* takes the function keys out of the notes, sends their presses */
+{
+    uint32_t m = cf_fn_mask(), pr = ((*now & ~cf_fn_prev) | *tap) & m, i;
+    for (i = 0; i < CF_FN_N; i++)
+        if ((pr >> CF_FN_KEY[i]) & 1u) {
+            cf_fn_on[i] ^= 1u;
+            cf_post(CFE_CC, CF_FN_CC[i], cf_fn_on[i] ? 127u : 0u, 0);
+            cu.idle_ms = 0;
+        }
+    cf_fn_prev = *now & m;
+    *now &= ~m;
+    *tap &= ~m;
+}
+
 static void cf_ui_pump(void)
 {
     /* tap: a key pressed and let go since the last read (the scan keeps its press, hal/fm1_input.h notes_pressed): a
@@ -1475,9 +1517,11 @@ static void cf_ui_pump(void)
      * tap on a chord button went that way, and the roots played single notes (the owner, 2026-10-21: "после включения
      * если выбрать тип аккорда и начать играть, то сначала играются по одной ноте") */
     uint32_t now = fm1_in.notes, tap = fm1_input_note_edges() & ~now & ~cu.pkeys & ((1u << CF_NKEYS) - 1u);
-    uint32_t ch = ((now ^ cu.pkeys) | tap) & ~cu.xkeys, k, pass;   /* (a key held from outside too: no change) */
+    uint32_t ch, k, pass;
     if (!cu.booted)
         return;
+    cf_fn_poll(&now, &tap);
+    ch = ((now ^ cu.pkeys) | tap) & ~cu.xkeys;   /* (a key held from outside too: no change) */
     if (ch) {
         for (pass = 0; pass < 3u; pass++)
             for (k = 0; k < CF_NKEYS; k++)
@@ -1573,6 +1617,14 @@ static void ui_keycap(int key, cf_keycap_t *o)
 {
     int idx, role = cf_key_role(cs.chord.algo, key, &idx), down = (cu.keys >> key) & 1u;
     const cf_chord_out_t *out = &cf_sn.out;
+    int fn = cf_fn_index(key);
+    if (fn >= 0) {                               /* (a function key: its controller, lit while it is on) */
+        str_cpy(o->top, "CC", 8);
+        kint(o->top + 2, (int)CF_FN_CC[fn], 0);
+        o->btn = 1;
+        o->style = (cf_fn_prev >> key) & 1u ? KC_DOWN : cf_fn_on[fn] ? KC_ON : KC_BTN;
+        return;
+    }
     if (sq_keycap(key, o))
         return;
     if (cu.scr == SCR_EDIT && cf_key_is_upper(key)) {
@@ -1800,6 +1852,11 @@ static void cf_leds(void)
     /* keys: held lit; the effective chord buttons lit, the others faint; the chord's root mid; the scale dim */
     for (k = 0; k < CF_NKEYS; k++) {
         int idx, role = cf_key_role(cs.chord.algo, (int)k, &idx), id = (int)(14u + k);
+        int fn = cf_fn_index((int)k);
+        if (fn >= 0) {                           /* (a function key: lit while on, or held) */
+            cf_led(cf_fn_on[fn] || (cf_fn_prev >> k) & 1u ? lit : faint, (uint32_t)id, 1);
+            continue;
+        }
         if (sq_key_led(k, lit, mid, dim, faint))
             continue;
         if ((cu.keys >> k) & 1u) {

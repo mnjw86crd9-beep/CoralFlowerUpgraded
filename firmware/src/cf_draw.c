@@ -263,59 +263,112 @@ static void draw_knobs(void)
 
 /* ------------------------------------------------------------------ view --- */
 /* The oscilloscope, in place of the flower: the sound's last samples (cf_fxq.c scope_pre: the mix before MASTER, so it
- * shows with the volume at 0; the left channel at half the sample rate, 512 of them, some 23 ms) as a trace on black,
- * 240 wide, one sample for each column. The trace is held still by starting it at a rising zero crossing; it is drawn
- * in bands of colour that slowly slide along it, with the two traces before it (kept at half the width, 240 B of RAM
- * in all) fading behind. Silence is a flat line, its colours still moving. */
-#define SCP_W 240
-static int8_t scp_hist[2][SCP_W / 2];            /* the two past traces' rows from the middle, every second column */
-static uint32_t scp_head;                        /* (the slot of the older one: it is overwritten this frame) */
-#define SCP_AT(k) ((int)scope_pre[(w + (uint32_t)(k)) & (SCOPE_PRE_N - 1u)])
+ * shows with the volume at 0; the left channel at half the sample rate, 512 of them, some 23 ms). It shows the lower
+ * octaves only, and one cycle of them: the samples go through three one-pole low-pass filters (about 100 Hz), the
+ * wave is cut between two rising zero crossings (so it holds still) and spread over SCP_PTS points. A few of the
+ * past waves stand behind the live one, each further up, narrower, lower and darker, in perspective, each one hiding
+ * what is behind it: a surface of waves going away. In greys, dark on the left and light on the right. */
+#define SCP_PTS 64                               /* points in a wave */
+#define SCP_ROWS 6                               /* the live wave and the past ones behind it */
+#define SCP_PAST (SCP_ROWS - 1)
+#define SCP_PUSH_MS 90                           /* a past wave is kept this often */
+#define SCP_SHIFT 4                              /* each pole's step: 1/16 (about 220 Hz alone, 100 Hz in three) */
+static int8_t scp_past[SCP_PAST][SCP_PTS];       /* the past waves, in a ring */
+static uint8_t scp_head;                         /* (the oldest one's place, the next to be written) */
+static uint32_t scp_last;                        /* when a wave was last kept */
+#define SCP_X(k) ((int32_t)scope_pre[(w + (uint32_t)(k)) & (SCOPE_PRE_N - 1u)] * 256)
+#define SCP_LP(x) (s1 += ((x) - s1) >> SCP_SHIFT, s2 += (s1 - s2) >> SCP_SHIFT, s3 += (s2 - s3) >> SCP_SHIFT)
+static void scp_wave(int8_t *out)                /* the live wave: one cycle of the low-passed sound, -127..127 */
+{
+    uint32_t w = scope_pre_w - SCOPE_PRE_N;      /* (the oldest sample) */
+    int32_t s1 = 0, s2 = 0, s3 = 0, pk = 0, ref, thr, a;
+    int i, j, c1 = -1, c2 = -1, armed = 0, next;
+    for (i = 0; i < (int)SCOPE_PRE_N; i++) {     /* the peak (the first 64 samples are the filters settling) */
+        int32_t x = SCP_X(i);
+        SCP_LP(x);
+        a = s3 < 0 ? -s3 : s3;
+        if (i >= 64 && a > pk)
+            pk = a;
+    }
+    ref = pk > 16 * 256 ? pk : 16 * 256;         /* (a quiet sound stays small) */
+    thr = pk >> 2;
+    s1 = s2 = s3 = 0;
+    if (pk > 4 * 256)                            /* the first two rising zero crossings, after a dip below -peak/4 */
+        for (i = 0; i < (int)SCOPE_PRE_N; i++) {
+            int32_t x = SCP_X(i);
+            SCP_LP(x);
+            if (i < 64)
+                continue;
+            if (s3 < -thr)
+                armed = 1;
+            else if (armed && s3 >= 0) {
+                if (c1 < 0) {
+                    c1 = i;
+                    armed = 0;
+                } else {
+                    c2 = i;
+                    break;
+                }
+            }
+        }
+    if (c2 < 0) {                                /* (no whole cycle in the window: all of it) */
+        c1 = 64;
+        c2 = (int)SCOPE_PRE_N - 1;
+    }
+    for (j = 0; j < SCP_PTS; j++)
+        out[j] = 0;
+    s1 = s2 = s3 = 0;
+    j = 0;
+    next = c1;
+    for (i = 0; i < (int)SCOPE_PRE_N && j < SCP_PTS; i++) {
+        int32_t x = SCP_X(i), v;
+        SCP_LP(x);
+        while (j < SCP_PTS && i == next) {
+            v = s3 * 127 / ref;
+            out[j] = (int8_t)(v < -127 ? -127 : v > 127 ? 127 : v);
+            j++;
+            next = c1 + (j * (c2 - c1)) / SCP_PTS;
+        }
+    }
+}
 static void draw_scope(int y0)
 {
-    static const uint8_t BAND[6] = {FL_R_SEA, FL_R_JADE, FL_R_LIME, FL_R_FIRE, FL_R_ROSE, FL_R_ORCHID};
-    int mid = y0 + H_VIEW / 2, half = H_VIEW / 2 - 4, i, h, start = 0, ref = 47;   /* (47: a sound below -15 dBFS stays small) */
-    uint32_t w = scope_pre_w - SCOPE_PRE_N, shift = cu.now / 40u;   /* (w: the oldest sample) */
-    for (i = 1; i < (int)SCOPE_PRE_N - SCP_W; i++)   /* the first rising zero crossing */
-        if (SCP_AT(i - 1) < 0 && SCP_AT(i) >= 0) {
-            start = i;
-            break;
-        }
-    for (i = 0; i < SCP_W; i++) {
-        int a = SCP_AT(start + i);
-        if (a < 0)
-            a = -a;
-        if (a > ref)
-            ref = a;
+    static const uint16_t SC[SCP_ROWS] = {256, 197, 160, 135, 116, 102};   /* 1 / (1 + 0.3 k) in 1/256: the depth */
+    int8_t live[SCP_PTS];
+    const int yh = y0 + 4, yf = y0 + H_VIEW - 32, a0 = 17;   /* the horizon, the front wave's middle, its height */
+    int k, x, base[SCP_ROWS], amp[SCP_ROWS];
+    for (k = 0; k < SCP_ROWS; k++) {
+        base[k] = yh + (yf - yh) * SC[k] / 256;
+        amp[k] = a0 * SC[k] / 256;
+    }
+    scp_wave(live);
+    if (cu.now - scp_last >= SCP_PUSH_MS) {      /* keep this wave among the past ones (the oldest goes) */
+        for (x = 0; x < SCP_PTS; x++)
+            scp_past[scp_head][x] = live[x];
+        scp_head = (uint8_t)((scp_head + 1u) % SCP_PAST);
+        scp_last = cu.now;
     }
     fb_rect(0, y0, FB_W, H_VIEW, FL_BG);         /* (black) */
-    fb_hline(0, mid, FB_W, FL_BG3);              /* the graticule: the middle line, a dot where the divisions cross */
-    for (i = 0; i < SCP_W; i += 30)
-        for (h = -2; h <= 2; h++)
-            fb_rect(i, mid + h * (half / 2), 1, 1, FL_BG3);
-    for (h = 2; h >= 1; h--) {                   /* the older traces, the oldest first */
-        const int8_t *t = scp_hist[(scp_head + (h == 2 ? 0u : 1u)) % 2u];
-        int step = h == 1 ? 2 : 3;
-        for (i = 1; i < SCP_W / 2; i++) {
-            uint8_t c = FL_C(BAND[((uint32_t)(2 * i) * 6u / SCP_W + shift / 6u) % 6u], step);
-            fb_line(2 * i - 2, mid - t[i - 1], 2 * i, mid - t[i], c);
-        }
-    }
-    {
-        int py = 0;                              /* the newest: the gain follows the window's peak */
-        for (i = 0; i < SCP_W; i++) {
-            int y = SCP_AT(start + i) * half / ref;
-            uint8_t c = FL_C(BAND[((uint32_t)i * 6u / SCP_W + shift / 6u) % 6u], 0);
-            if (i > 0) {
-                fb_line(i - 1, mid - py, i, mid - y, c);
-                fb_line(i - 1, mid - py + 1, i, mid - y + 1, c);   /* (two pixels thick) */
+    for (k = SCP_ROWS - 1; k >= 0; k--) {        /* the furthest first */
+        const int8_t *p = k ? scp_past[(scp_head + SCP_PAST - (unsigned)k) % SCP_PAST] : live;
+        int w = 224 * SC[k] / 256, x0 = (FB_W - w) / 2, py = 0;
+        int fill_to = k ? base[k - 1] + amp[k - 1] + 1 : y0 + H_VIEW;     /* (a wave hides what is behind it, down to here) */
+        int st = k ? 2 : 1;                      /* (the waves behind: every second column, they are smooth) */
+        for (x = 0; x < w; x += st) {
+            int pos = x * (SCP_PTS - 1) * 256 / (w - 1), i = pos >> 8, f = pos & 255, v, y, lvl;
+            v = (p[i] * (256 - f) + p[i + (i < SCP_PTS - 1)] * f) >> 8;
+            y = base[k] - ((v * amp[k]) >> 7);
+            lvl = 1 + ((x * 6 / (w - 1)) * (8 - k) + 4) / 8;              /* dark to light, darker the further */
+            if (y + 1 < fill_to)
+                fb_rect(x ? x0 + x - st + 1 : x0, y + 1, x ? st : 1, fill_to - y - 1, FL_BG);
+            if (x) {
+                fb_line(x0 + x - st, py, x0 + x, y, C_GRAY(lvl));
+                if (!k)
+                    fb_line(x0 + x - 1, py + 1, x0 + x, y + 1, C_GRAY(lvl));   /* (the live one is two pixels thick) */
             }
-            if (!(i & 1))
-                scp_hist[scp_head % 2u][i / 2] = (int8_t)y;        /* (it will be the next frame's younger one) */
             py = y;
         }
     }
-    scp_head++;
 }
 static void draw_plant(int y0)
 {

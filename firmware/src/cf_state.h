@@ -200,6 +200,7 @@ static flc_t fl_cv = {fl_px, FLW, FLH};
  * apart, they share the one colour) */
 #define C_ACC(s) ((uint8_t)(48 + (s)))
 #define C_SEC(s) ((uint8_t)(52 + (s)))
+#define C_GRAY(n) ((uint8_t)(56 + (n)))              /* eight neutral greys, 0 dark .. 7 light (the oscilloscope) */
 static uint32_t cf_pal[64];
 
 #ifndef CF_EMU
@@ -259,8 +260,9 @@ static void cf_palette_build(void)
         cf_pal[48 + i] = !i && th->light ? th->light : fl_pal_rgb[FL_C(th->ramp, i)];
         cf_pal[52 + i] = cf_pal[48 + i];
     }
-    for (i = 0; i < 8u; i++)
-        cf_pal[56 + i] = fl_back_rgb[i];
+    (void)fl_back_rgb;                           /* (the plant's sky: the plant is not drawn any more) */
+    for (i = 0; i < 8u; i++)                     /* entries 56..63: eight neutral greys, dark to light (C_GRAY) */
+        cf_pal[56 + i] = 0x1C1C1Cu + i * 0x202020u;
 #if !defined CF_EMU && !defined CF_PANEL_PLAIN
     for (i = 0; i < 64u; i++)
         cf_pal[i] = cf_panel_fix(cf_pal[i], i >= FL_RAMP0);
